@@ -54,3 +54,11 @@
 - [ ] dns·acm을 env/shared state로 분리
 - [ ] GitHub Actions + AWS OIDC 연동 및 terraform plan 자동 코멘트
 - [ ] CloudWatch 모니터링, k6 부하 테스트 및 Multi-AZ RDS Failover 실측 기록 추가
+
+## 7. k6 부하 테스트 실측 결과 (2026-12-24)
+
+- 대상: https://harunaill.shop/health (HTTPS, Route 53 + ACM + ALB + Private EC2 ASG 2a/2c)
+- 조건: 30초, 최대 동시 접속 30명(VUs)
+- 총 요청 / 처리량: 5,636건 (187.86 req/s)
+- 성공률 / 실패율: 100.00% (5,636 / 5,636) / 0.00%
+- 응답 시간: avg 19.63ms · med 7.89ms · p(90) 38.55ms · p(95) 51.68ms · max 1.12s
