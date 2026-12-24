@@ -54,7 +54,7 @@ module "dns" {
 }
 
 output "route53_name_servers" { value = module.dns.name_servers }
-output "route53_zone_id"      { value = module.dns.zone_id }
+output "route53_zone_id" { value = module.dns.zone_id }
 
 module "acm" {
   source      = "../../modules/acm"
@@ -90,7 +90,7 @@ module "compute" {
 }
 
 output "alb_dns_name" { value = module.alb.alb_dns_name }
-output "site_url"     { value = "https://harunaill.shop" }
+output "site_url" { value = "https://harunaill.shop" }
 
 module "rds" {
   source         = "../../modules/rds"
@@ -101,5 +101,5 @@ module "rds" {
   multi_az       = false
 }
 
-output "db_endpoint"   { value = module.rds.db_endpoint }
+output "db_endpoint" { value = module.rds.db_endpoint }
 output "db_secret_arn" { value = module.rds.db_secret_arn }

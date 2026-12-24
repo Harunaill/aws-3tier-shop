@@ -2,7 +2,7 @@ resource "aws_vpc" "this" {
   cidr_block           = var.cidr_block
   enable_dns_support   = true
   enable_dns_hostnames = true
-  tags = { Name = "${var.name}-vpc" }
+  tags                 = { Name = "${var.name}-vpc" }
 }
 
 resource "aws_internet_gateway" "this" {
@@ -16,7 +16,7 @@ resource "aws_subnet" "public" {
   cidr_block              = var.public_subnet_cidrs[count.index]
   availability_zone       = var.azs[count.index]
   map_public_ip_on_launch = true
-  tags = { Name = "${var.name}-public-${var.azs[count.index]}", Tier = "public" }
+  tags                    = { Name = "${var.name}-public-${var.azs[count.index]}", Tier = "public" }
 }
 
 resource "aws_subnet" "app" {
@@ -24,7 +24,7 @@ resource "aws_subnet" "app" {
   vpc_id            = aws_vpc.this.id
   cidr_block        = var.app_subnet_cidrs[count.index]
   availability_zone = var.azs[count.index]
-  tags = { Name = "${var.name}-app-${var.azs[count.index]}", Tier = "private-app" }
+  tags              = { Name = "${var.name}-app-${var.azs[count.index]}", Tier = "private-app" }
 }
 
 resource "aws_subnet" "db" {
@@ -32,7 +32,7 @@ resource "aws_subnet" "db" {
   vpc_id            = aws_vpc.this.id
   cidr_block        = var.db_subnet_cidrs[count.index]
   availability_zone = var.azs[count.index]
-  tags = { Name = "${var.name}-db-${var.azs[count.index]}", Tier = "isolated-db" }
+  tags              = { Name = "${var.name}-db-${var.azs[count.index]}", Tier = "isolated-db" }
 }
 
 resource "aws_route_table" "public" {
