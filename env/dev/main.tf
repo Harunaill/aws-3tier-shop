@@ -91,3 +91,15 @@ module "compute" {
 
 output "alb_dns_name" { value = module.alb.alb_dns_name }
 output "site_url"     { value = "https://harunaill.shop" }
+
+module "rds" {
+  source         = "../../modules/rds"
+  name           = "shop-dev"
+  db_subnet_ids  = module.vpc.db_subnet_ids
+  db_sg_id       = module.security.db_sg_id
+  instance_class = "db.t4g.micro"
+  multi_az       = false
+}
+
+output "db_endpoint"   { value = module.rds.db_endpoint }
+output "db_secret_arn" { value = module.rds.db_secret_arn }
