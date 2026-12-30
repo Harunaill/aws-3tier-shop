@@ -108,11 +108,32 @@ aws-3tier-shop/
 
 ---
 
-## 7. 추후 계획 (`[예정]`)
+## P1 모니터링 · SNS 알림 · ASG 자동 복구 실측 (2026-12-30)
 
-- `[P1]` EC2 강제 종료 자동 복구 실측
-- `[P1]` RDS Multi-AZ Failover RTO 실측 및 CloudWatch 알람 연동
-- `[P2]` `dns`/`acm` 상태의 `env/shared` 분리
-- `[P3]` `prod` 실제 배포 검증 및 EKS · Karpenter · ArgoCD GitOps 확장
+`env/dev/monitoring.tf`를 추가해 CloudWatch 알람 3종과 SNS 이메일 알림을 코드로 관리합니다. 수신 이메일은 `TF_VAR_alert_email` 환경변수로 주입해 저장소에 커밋하지 않았습니다.
+
+| 검증 항목 | 실측 결과 | 비고 |
+| --- | --- | --- |
+| CloudWatch 알람 3종 | 모두 `OK` 확인 | `shop-dev-alb-5xx`, `shop-dev-asg-cpu-high`, `shop-dev-unhealthy-host` (`UnHealthyHostCount >= 1.0`, 60s, Maximum, `notBreaching`) |
+| SNS 이메일 연동 | `OK -> ALARM` 메일 실제 수신 | 토픽 `shop-dev-alerts` 구독 · `aws cloudwatch set-alarm-state` 테스트 (2026-12-30 20:14 KST / 11:14:17 UTC) |
+| EC2 강제 종료 → ASG 자동 복구 | **RTO 141초 (약 2분 21초)** | `i-0a07c3a669f089371` 종료(20:04:43) → `+22s` Healthy 1대 → `+141s` Healthy 2대 복구 (`i-01706d0e19ef11acf` 신규 healthy) |
+
+> **실무 포인트:** `terminate-instances`는 ALB 타깃 그룹 드레이닝/제거가 빨라 1분 평가 주기의 `UnHealthyHostCount` 알람이 자동 발화하지 않았습니다. 이에 `aws cloudwatch set-alarm-state`로 SNS 발송 경로를 별도 검증했습니다.
+
+### 증빙 캡처
+- ASG 자동 복구 RTO 141초 및 CloudWatch 알람 상태 (`OK`)
+  <img width="2342" height="2198" alt="05_asg_rto_141s" src="https://github.com/user-attachments/assets/a4bcf84e-e882-4707-ba24-e39d3fdd179c" />
+
+- SNS 이메일 알림 실제 수신 (`OK -> ALARM`)
+  <img width="2076" height="1248" alt="06_cloudwatch_sns_alarm" src="https://github.com/user-attachments/assets/9a30d286-8b61-4893-8c63-a9f5277f36cb" />
+
+
+### 트러블슈팅 #6: 재배포 시 ACM DNS 검증 지연 및 Target Group ARN 조회
+- **상황 1:** 환경 재배포 과정에서 Route 53 Hosted Zone이 재생성되면 가비아 네임서버 전파 전까지 ACM DNS 검증이 지연됨.
+- **조치 1:** 검증 단계에서는 `enable_https=false`로 HTTP 기반 리소스를 먼저 안정적으로 배포한 뒤 DNS 전파 확인 후 HTTPS를 활성화.
+- **상황 2:** `terraform output`에 `target_group_arn`이 미등록되어 자동 복구 스크립트에서 타깃 헬스 조회가 즉시 불가.
+- **조치 2:** AWS CLI(`aws elbv2 describe-target-groups`)로 타깃 그룹 ARN을 직접 조회해 `TG_ARN` 변수에 바인딩하고 `describe-target-health` 폴링으로 RTO 141초를 실측.
+
+---
 
 
