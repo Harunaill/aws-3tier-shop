@@ -52,15 +52,6 @@ module "security" {
   app_port = 8080
 }
 
-module "nat_instance" {
-  source           = "../../modules/nat_instance"
-  name             = "shop-dev"
-  vpc_id           = module.vpc.vpc_id
-  public_subnet_id = module.vpc.public_subnet_ids[0]
-  app_subnet_cidrs = ["10.0.11.0/24", "10.0.12.0/24"]
-  app_rt_ids       = module.vpc.app_rt_ids
-  instance_type    = "t3.nano"
-}
 
 module "alb" {
   source            = "../../modules/alb"
