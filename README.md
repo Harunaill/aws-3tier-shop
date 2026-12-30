@@ -136,4 +136,35 @@ aws-3tier-shop/
 
 ---
 
+---
+
+## env/shared State 분리 & RDS Multi-AZ Failover RTO 실측 (2026-12-30)
+
+### 1. `env/shared` Remote State 분리 (Route 53 + ACM)
+- `env/shared/backend.tf` (`key = "env/shared/terraform.tfstate"`, S3 native lock `use_lockfile = true`) 및 `env/shared/main.tf` 생성
+- 가비아(`harunaill.shop`) 네임서버를 `env/shared` Route 53 Hosted Zone의 4개 NS로 1회 고정 등록 → `.shop` DNS 전파 후 `Apply complete! (4 added)` 및 ACM 인증서 정상 발급 완료
+- `env/dev/main.tf`에서 `module "dns"`·`module "acm"`을 제거하고 `variable "tf_state_bucket"` + `data "terraform_remote_state" "shared"`로 `zone_id`·`certificate_arn` 참조 *(12자리 AWS 계정 ID 하드코딩 없음)*
+
+### 2. RDS Multi-AZ Failover RTO 실측 (`env/dev`, MySQL 8.0 `db.t4g.micro`, `multi_az = true`)
+| 검증 항목 | 실측 결과 | 타임스탬프 / 비고 |
+| --- | --- | --- |
+| Single-AZ → Multi-AZ 전환 | **약 7분 3초** | `12:19:14.209` → `12:26:17.067 UTC` |
+| 실제 DB Failover 완료 (`describe-events`) | **44.94초 (약 45초)** | 시작 `12:30:54.733` (`21:30:54 KST`) → 재시작 `12:31:11.080` → 완료 `12:31:39.677 UTC` (`21:31:39 KST`) |
+| 컨트롤 플레인 API AZ 반영 (`describe-db-instances`) | **278초** | `ap-northeast-2c` → `ap-northeast-2a` 메타데이터 반영 기준 |
+
+> **실무 포인트:** 단순 API 폴링(`278초`)만 믿지 않고 `aws rds describe-events` 타임스탬프로 실제 DB Failover 완료 시간(`44.94초`)을 교차 검증했습니다.
+
+### 증빙 캡처
+- 컨트롤 플레인 API 폴링 (`describe-db-instances`, AZ 반영 278초)
+  <img width="1446" height="1080" alt="07_rds_failover_api_278s" src="https://github.com/user-attachments/assets/76702f51-f622-47db-a8c7-43174dad35b9" />
+
+- RDS Events 타임스탬프 (`aws rds describe-events`, 실제 Failover 44.94초)
+  <img width="2108" height="540" alt="08_rds_failover_events_45s" src="https://github.com/user-attachments/assets/376b402c-3f1f-45f9-b96b-57ff4143a17e" />
+
+
+### 트러블슈팅 #7: `RouteAlreadyExists` (NAT Gateway vs NAT Instance 중복)
+- **상황:** `module "vpc"`의 `enable_nat_gateway = true`와 중복 선언된 `module "nat_instance"`가 동일 App 라우팅 테이블(`0.0.0.0/0`)에 경로를 생성하며 `RouteAlreadyExists` 충돌 발생.
+- **조치:** `env/dev/main.tf`에서 중복 `nat_instance` 블록을 제거해 단일 NAT Gateway 경로로 정리하고 충돌 해소.
+
+---
 
