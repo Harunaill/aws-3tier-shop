@@ -19,6 +19,20 @@ provider "aws" {
   }
 }
 
+variable "tf_state_bucket" {
+  description = "S3 bucket name for shared Terraform remote state"
+  type        = string
+}
+
+data "terraform_remote_state" "shared" {
+  backend = "s3"
+  config = {
+    bucket = var.tf_state_bucket
+    key    = "env/shared/terraform.tfstate"
+    region = "ap-northeast-2"
+  }
+}
+
 module "vpc" {
   source              = "../../modules/vpc"
   name                = "shop-dev"
@@ -38,17 +52,6 @@ module "security" {
   app_port = 8080
 }
 
-module "dns" {
-  source      = "../../modules/dns"
-  domain_name = "harunaill.shop"
-}
-
-module "acm" {
-  source      = "../../modules/acm"
-  domain_name = "harunaill.shop"
-  zone_id     = module.dns.zone_id
-}
-
 module "nat_instance" {
   source           = "../../modules/nat_instance"
   name             = "shop-dev"
@@ -65,8 +68,9 @@ module "alb" {
   vpc_id            = module.vpc.vpc_id
   public_subnet_ids = module.vpc.public_subnet_ids
   alb_sg_id         = module.security.alb_sg_id
-  enable_https      = false
-  zone_id           = module.dns.zone_id
+  enable_https      = true
+  certificate_arn   = data.terraform_remote_state.shared.outputs.certificate_arn
+  zone_id           = data.terraform_remote_state.shared.outputs.zone_id
   domain_name       = "harunaill.shop"
   app_port          = 8080
 }
@@ -77,7 +81,7 @@ module "rds" {
   db_subnet_ids  = module.vpc.db_subnet_ids
   db_sg_id       = module.security.db_sg_id
   instance_class = "db.t4g.micro"
-  multi_az       = false
+  multi_az       = true
 }
 
 module "compute" {
