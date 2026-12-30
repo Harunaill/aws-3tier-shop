@@ -1,64 +1,118 @@
-# AWS 3-Tier Cloud Shop Infrastructure (Terraform)
+# AWS 3-Tier 클라우드 쇼핑몰 인프라 (Terraform · OIDC CI/CD)
 
 [[https://github.com/Harunaill/aws-3tier-shop/actions/workflows/terraform-ci.yml/badge.svg]](https://github.com/Harunaill/aws-3tier-shop/actions/workflows/terraform-ci.yml)
+[[https://github.com/Harunaill/aws-3tier-shop/actions/workflows/terraform-cd.yml/badge.svg]](https://github.com/Harunaill/aws-3tier-shop/actions/workflows/terraform-cd.yml)
 
-클라우드 엔지니어 신입 이직 포트폴리오를 위해 **AWS 3-Tier 아키텍처를 Terraform 모듈로 코드화하고, 비용 절감(FinOps)과 보안 기본기를 직접 검증**한 프로젝트입니다.
+Terraform IaC로 서울 리전(`ap-northeast-2`)에 **최소 권한 네트워크 격리 기반 3-Tier 인프라**를 구축하고, **S3 원격 Backend · GitHub Actions AWS OIDC CI/CD · SSM/RDS 실연동 · k6 부하 테스트 · FinOps 비용 절감**까지 검증한 개인 포트폴리오 저장소입니다.
 
-## 1. 아키텍처 요약 (ap-northeast-2)
+> 라이브 도메인 `https://harunaill.shop`은 **상시 가동이 아니며**, 실습·검증 시에만 배포 후 `destroy`로 정리합니다.
 
-- **Presentation Tier:** Route 53 (harunaill.shop) + ACM 무료 HTTPS 인증서 + Public ALB (HTTP 80 → HTTPS 443 리다이렉트)
-- **Application Tier:** Private App Subnet (10.0.11.0/24, 10.0.12.0/24)의 EC2 Auto Scaling Group (t3.micro, 2a/2c 분산), Amazon Linux 2023 내장 Python 앱(8080, /health), Bastion 없이 SSM IAM 역할 부여
-- **Data Tier:** Isolated DB Subnet (10.0.21.0/24, 10.0.22.0/24)의 RDS MySQL 8.0 (db.t4g.micro), 퍼블릭 접근 차단, 저장소 암호화, Secrets Manager 자동 비밀번호 관리
-- **보안·네트워크:** Security Group 체이닝(ALB → App:8080 → DB:3306, SSH 22 미개방), S3 무료 Gateway VPC Endpoint, .terraform.lock.hcl 버전 고정
+---
 
-## 2. 디렉토리 구조
+## 1. 핵심 목표 및 기술 스택
 
-    aws-3tier-shop/
-    ├── .github/workflows/terraform-ci.yml  # fmt, validate, tfsec 자동 검증
-    ├── env/dev/main.tf                     # 개발 환경 통합 구성
-    └── modules/
-        ├── vpc/       # VPC, Multi-AZ 서브넷, IGW, RT, S3 Gateway Endpoint
-        ├── security/  # ALB / App / DB 보안 그룹 체이닝
-        ├── dns/       # Route 53 Hosted Zone
-        ├── acm/       # 와일드카드 무료 HTTPS 인증서 및 DNS 검증
-        ├── alb/       # ALB, Target Group, HTTP/HTTPS 리스너 (enable_https 스위치)
-        ├── compute/   # EC2 Launch Template, ASG, SSM IAM Role
-        └── rds/       # RDS MySQL 8.0, DB Subnet Group, Secrets Manager 연동
+- **고가용성 & 네트워크 격리:** Public(ALB) / Private App(EC2 ASG, 2a·2c) / Isolated DB(RDS) 3계층 분리, `alb-sg → app-sg:8080 → db-sg:3306` 단방향 SG 체이닝
+- **보안(무SSH · 무장기키):** SSH 22 차단 + SSM Session Manager 접속, Secrets Manager 최소 권한 IAM(`GetSecretValue`), GitHub Actions AWS OIDC 임시 자격증명
+- **IaC & 자동화:** Terraform 1.17 모듈화, S3 네이티브 상태 잠금(`use_lockfile = true`, DynamoDB 비용 0원), CI(`fmt`·`validate`·`tfsec`) 및 수동 승인형 CD(`plan`·`apply`·`destroy`)
+- **비용 최적화(FinOps):** `dev`/`prod` 설계 분리 및 미사용 시 `destroy` 운영
 
-## 3. 비용 최적화 (FinOps) 전략
+| 영역 | 사용 기술 |
+| :--- | :--- |
+| Cloud / Network | AWS VPC, Subnet(2a/2c), IGW, NAT Gateway, S3 Gateway Endpoint, Route 53, ACM |
+| Compute / DB | EC2 (AL2023, ASG), ALB, RDS MySQL 8.0 (`db.t4g.micro`), Secrets Manager, SSM |
+| IaC / CI/CD | Terraform 1.17.3, S3 Backend (`use_lockfile`), GitHub Actions, AWS OIDC, tfsec |
+| Verification | Python (`boto3`, `pymysql`), curl, k6, CloudTrail |
 
-- **NAT Gateway 미사용 (dev):** 실습 단계에서 월 고정 비용이 큰 NAT Gateway 대신 내장 런타임과 S3 Gateway Endpoint를 활용해 불필요한 고정 비용 제거
-- **필요할 때만 실행·삭제:** 실습 종료 시 과금 리소스(rds, alb, compute)만 선택 삭제해 다음 실습 때 DNS 전파 대기 없이 즉시 재구성 가능
+---
 
-## 4. 직접 검증한 내용
+## 2. 아키텍처
 
-- nslookup -type=NS harunaill.shop 8.8.8.8 로 가비아 → Route 53 네임서버 전파 및 ACM Amazon RSA 2048 M01 인증서 발급 확인
-- curl 6회 호출로 ALB가 ap-northeast-2a(10.0.11.117)와 ap-northeast-2c(10.0.12.194) 인스턴스로 요청을 분산하는 것 확인
-- GitHub Actions에서 terraform fmt -check, terraform validate, tfsec 자동 검증 통과
+<img width="1344" height="756" alt="01_architecture" src="https://github.com/user-attachments/assets/4e6a3dc0-6548-42aa-a8c0-2df9e48772be" />
 
-## 5. 트러블슈팅 기록
+- `Route 53 + ACM(HTTPS)` → `Public ALB (80→443 301)` → `Private App ASG (2a/2c, :8080)` → `Isolated RDS MySQL 8.0 (:3306)`
+- 외부 통신·패키지 설치·SSM 접속: 검증 시 정식 AWS NAT Gateway 1개(`enable_nat_gateway = true`) 전환, S3는 무료 Gateway VPC Endpoint 직통
+- `prod` 기준(Multi-AZ, NAT GW 2개)은 설계 및 비용 산정 기준(실제 배포 검증 예정)
 
-1. **Route 53 삭제 후 재생성 시 .shop DNS 전파 지연**
-   - 원인: 이전 실습 종료 시 terraform destroy로 Hosted Zone까지 삭제하면서 새 네임서버가 할당됨
-   - 대응: enable_https = false로 HTTP 먼저 검증 후 전파 완료 시 HTTPS로 전환
-   - 개선 방향: dns·acm 모듈을 별도 state(env/shared)로 분리 예정
-2. **HTTP 80 리스너 교체 시 DuplicateListener 충돌**
-   - 원인: http_forward 삭제와 http_redirect 생성이 병렬 실행되어 동일 포트(80)에서 충돌
-   - 해결: 재실행으로 정상 반영 완료 (추후 dynamic 블록으로 단일 리스너 관리 예정)
-3. **브라우저 새로고침 시 동일 인스턴스만 응답하는 현상**
-   - 원인: 브라우저의 HTTP Keep-Alive 단일 커넥션 재사용
-   - 검증: 터미널에서 curl로 새 커넥션 6회 요청해 2a / 2c 두 대 분산 응답 확인
+---
 
-## 6. 추후 개선 예정
+## 3. 프로젝트 구조
 
-- [ ] dns·acm을 env/shared state로 분리
-- [ ] GitHub Actions + AWS OIDC 연동 및 terraform plan 자동 코멘트
-- [ ] CloudWatch 모니터링, k6 부하 테스트 및 Multi-AZ RDS Failover 실측 기록 추가
+```text
+aws-3tier-shop/
+├── .github/workflows/
+│   ├── terraform-ci.yml      # fmt / validate / tfsec 정적 검증
+│   └── terraform-cd.yml      # OIDC 기반 PR plan & 수동 plan/apply/destroy
+├── env/
+│   └── dev/
+│       └── backend.tf        # S3 원격 Backend (use_lockfile = true, AES256)
+└── modules/
+    ├── vpc/                  # VPC 10.0.0.0/16, Public/Private/Isolated, S3 Endpoint
+    ├── security/             # alb-sg → app-sg → db-sg (SSH 22 미개방)
+    ├── dns/                  # Route 53 Hosted Zone
+    ├── acm/                  # 와일드카드 ACM 인증서 + DNS 검증
+    ├── alb/                  # ALB, Target Group(/health), enable_https 스위치
+    ├── nat_instance/         # t3.nano NAT Instance 실험 모듈 (미사용/보관)
+    ├── compute/              # ASG, SSM/Secrets IAM, user_data(pymysql/boto3)
+    └── rds/                  # MySQL 8.0, gp3 암호화, Secrets Manager 연동
+```
 
-## 7. k6 부하 테스트 실측 결과 (2026-12-24)
+---
 
-- 대상: https://harunaill.shop/health (HTTPS, Route 53 + ACM + ALB + Private EC2 ASG 2a/2c)
-- 조건: 30초, 최대 동시 접속 30명(VUs)
-- 총 요청 / 처리량: 5,636건 (187.86 req/s)
-- 성공률 / 실패율: 100.00% (5,636 / 5,636) / 0.00%
-- 응답 시간: avg 19.63ms · med 7.89ms · p(90) 38.55ms · p(95) 51.68ms · max 1.12s
+## 4. 검증 결과
+
+### 1) 라이브 HTTPS 응답 & Multi-AZ 분산
+- `curl` 새 커넥션 6회 호출로 `ap-northeast-2a` ↔ `2c` 교차 응답 확인
+- SSM Session Manager로 Private EC2 2대 `Online` 및 `start-session` 셸 접속, `POST/GET /orders` RDS MySQL CRUD 성공
+
+<img width="1490" height="874" alt="02_live_shop" src="https://github.com/user-attachments/assets/77a1a542-3fa9-424f-85bc-ff7cb8694093" />
+
+### 2) GitHub Actions CI & OIDC CD
+- **CI (`terraform-ci.yml`):** `fmt`, `validate`, `tfsec` 정적 검증 (`#1 33s`, `#2 43s` 통과)
+- **CD (`terraform-cd.yml`):** PR 시 `plan` 자동 실행, 과금 사고 방지를 위해 `apply`·`destroy`는 `workflow_dispatch` 수동 실행으로 분리 (`plan 49s`, `destroy 1m 28s` 성공)
+
+<img width="2174" height="464" alt="03_terraform_cd_49s" src="https://github.com/user-attachments/assets/818a16ac-8412-44cf-8dae-4bcf7c35f369" />
+
+### 3) k6 부하 테스트 (`https://harunaill.shop/health`, 30 VUs · 30초)
+
+| 항목 | 실측 결과 |
+| :--- | :--- |
+| 총 요청 / 처리량 | 5,636건 (187.86 req/s) |
+| 성공률 / 실패율 | 100.00% (실패 0건) |
+| 응답 지연 (`avg` / `med` / `p95`) | 19.63ms / 7.89ms / **51.68ms** |
+| 최소 / 최대 | 3.91ms / 1.12s |
+
+<img width="1548" height="1088" alt="04_k6_loadtest" src="https://github.com/user-attachments/assets/bdae2222-2f96-4c3f-bbff-b8de77a3f655" />
+
+---
+
+## 5. FinOps 비용 관리 (예상치)
+
+| 구분 | 월 예상 비용 | 비고 |
+| :--- | ---: | :--- |
+| `dev` 상시(730h) | $62.54 예상 | Single-AZ, NAT GW 1개 기준 |
+| `prod` 상시(730h) | $181.01 예상 | Multi-AZ, NAT GW 2개 설계 기준 |
+| **실습 운영(dev 50h + prod 6h)** | **$6.53 예상** | Route 53 $0.50 1회 + NAT GW 데이터 처리비 포함 (`prod` 대비 **96.4% 절감 예상**) |
+
+- 만료일 분리: AWS 크레딧 `2027-04-13` · 도메인 `2027-04-17` · ACM 인증서 `2027-07-10`
+- 보안: 민감 정보(계정 ID·Access Key·PAT 토큰) 커밋 0건, 노후 IAM 키 로테이션 완료
+
+---
+
+## 6. 주요 트러블슈팅 (5건)
+
+1. **`.shop` DNS 캐시 지연:** 재배포 시 ACM 검증 지연 → `enable_https=false` 스위치·`-target` 선택 삭제로 대기 0초 유지
+2. **ALB 80 리스너 충돌:** `forward → redirect` 전환 중 `DuplicateListener` → 재실행 해소, 추후 `dynamic` 블록 단일 선언 검토
+3. **브라우저 새로고침 단일 IP 고정:** HTTP/1.1 Keep-Alive 영향 → `curl` 새 커넥션 6회로 2a/2c 분산 검증
+4. **`t3.nano` NAT Instance 포워딩 미작동:** `iptables` 이슈 → 정식 NAT Gateway 1개 전환으로 즉시 해결
+5. **GitHub OIDC `AssumeRoleWithWebIdentity` 거부:** CloudTrail(`ap-northeast-2`) 조회로 숫자 ID가 포함된 최신 `sub` 클레임 확인 → Trust Policy를 ID 포함 형식으로 수정 후 `49s` 성공
+
+---
+
+## 7. 추후 계획 (`[예정]`)
+
+- `[P1]` EC2 강제 종료 자동 복구 실측
+- `[P1]` RDS Multi-AZ Failover RTO 실측 및 CloudWatch 알람 연동
+- `[P2]` `dns`/`acm` 상태의 `env/shared` 분리
+- `[P3]` `prod` 실제 배포 검증 및 EKS · Karpenter · ArgoCD GitOps 확장
+
+
