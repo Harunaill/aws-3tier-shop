@@ -168,3 +168,34 @@ aws-3tier-shop/
 
 ---
 
+---
+
+## OIDC IAM 최소 권한(Least Privilege) 축소 및 검증 (2026-12-30)
+
+`github-actions-terraform-cd` IAM Role에서 `AdministratorAccess`를 분리하고, 배포에 필요한 권한만 스코핑한 커스텀 정책(`github-actions-terraform-cd-least-priv`)을 단독 연결했습니다.
+
+- **S3 Remote State:** `harunaill-shop-tfstate-<ACCOUNT_ID>` 버킷/객체로 한정
+- **인프라 서비스:** `ec2`, `elasticloadbalancing`, `autoscaling`, `rds`, `secretsmanager`, `route53`, `acm`, `cloudwatch`, `sns`, `ssm:GetParameter`만 허용
+- **IAM 권한:** `role/shop-*`, `instance-profile/shop-*`로 한정 + `CreateServiceLinkedRole`은 `autoscaling`·`elasticloadbalancing`·`rds` 조건 한정
+- **실습 후 정리:** `env/dev` 리소스 42개 `terraform destroy` 완료 (`Destroy complete! Resources: 42 destroyed.`, `env/shared` 유지)
+
+### 보안 검증 (`aws iam simulate-principal-policy`, 비용 $0)
+| 액션 | 대상 리소스 / 시나리오 | 결과 |
+| --- | --- | --- |
+| `s3:GetObject` | tfstate 버킷 | `allowed` |
+| `iam:CreateRole` | `role/shop-dev-test` | `allowed` |
+| `iam:AttachRolePolicy` | 본인 `github-actions-terraform-cd` Role 수정 | `implicitDeny` |
+| `iam:CreateRole` | `role/admin-escalation` (권한 상승 시도) | `implicitDeny` |
+| `organizations:ListAccounts` | 계정 목록 조회 | `implicitDeny` |
+| `s3:DeleteBucket` | S3 버킷 삭제 | `implicitDeny` |
+
+### 증빙 캡처
+- 커스텀 최소 권한 정책 단독 연결 확인 (`AdministratorAccess` 분리)
+  <img width="1744" height="284" alt="09_iam_least_priv_attached" src="https://github.com/user-attachments/assets/7d27e2ad-cd67-443b-9df7-9899ddf96bb5" />
+
+- `aws iam simulate-principal-policy` 허용(2건) / 차단(4건) 결과
+  <img width="984" height="1040" alt="10_iam_simulate_policy" src="https://github.com/user-attachments/assets/b20396c4-16d5-4b3b-aff0-23fe8a1f76a0" />
+
+
+---
+
